@@ -165,27 +165,30 @@ defmodule BroadwayKinesis.SubscribeToShardTest do
       assert_receive {:error, {:http_error, 503, _}}
     end
 
-    # NOTE: This test may occasionally fail with the reason "** (exit) shutdown", due to a bug in
-    # Bypass[1]. All other tests send an error or "closed" event on the final expected request so
-    # `SubscribeToShard` doesn't attempt to reconnect while the test is exiting, which is the
-    # behavior that triggers the bug. But in this case, there is no way to know which request is
-    # the "final" one, due to the request parameters being identical and Bypass not supporting
-    # multiple stubs/expects on the same route.
-    # [1] https://github.com/PSPDFKit-labs/bypass/issues/120
     test "re-requests with original starting position if no events received", %{bypass: bypass} do
       test_pid = self()
+      # The request parameters are identical on each attempt, so count requests to know which is
+      # the final one. Responding to it with an error stops `SubscribeToShard` from reconnecting
+      # while the test is exiting, which would trigger a bug in Bypass[1].
+      # [1] https://github.com/PSPDFKit-labs/bypass/issues/120
+      {:ok, counter} = Agent.start_link(fn -> 0 end)
 
       Kinesis.expect(bypass, fn conn ->
         {:ok, body, conn} = Conn.read_body(conn)
         assert Jason.decode!(body)["StartingPosition"] == %{"Type" => "TRIM_HORIZON"}
         send(test_pid, :asserted)
-        Kinesis.stream(conn, [])
+
+        case Agent.get_and_update(counter, &{&1, &1 + 1}) do
+          0 -> Kinesis.stream(conn, [])
+          _ -> Conn.send_resp(conn, 503, "")
+        end
       end)
 
       {:ok, _} = TestConsumer.subscribe(bypass, :trim_horizon)
 
       assert_receive :asserted
       assert_receive :asserted
+      assert_receive {:error, {:http_error, 503, _}}
     end
 
     test "errors when an exception event is received", %{bypass: bypass} do
