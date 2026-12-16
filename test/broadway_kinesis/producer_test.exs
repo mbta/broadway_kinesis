@@ -1,8 +1,10 @@
 defmodule BroadwayKinesis.ProducerTest do
   use ExUnit.Case
+  use Mimic
   alias BroadwayKinesis.ProducerRegistry
   import ExUnit.CaptureLog
-  import Mock
+
+  setup :set_mimic_global
 
   defmodule FakeAwsFail do
     def request!(_) do
@@ -42,34 +44,28 @@ defmodule BroadwayKinesis.ProducerTest do
           restart: :temporary
         )
 
-      with_mock BroadwayKinesis.SubscribeToShard,
-        subscribe: fn _arn, _shard, _pos, _opts -> {:ok, :conn} end do
-        state_overrides = %{
-          ex_aws: FakeAwsSuccess,
-          monitor_pid: self()
-        }
+      expect(BroadwayKinesis.SubscribeToShard, :subscribe, fn
+        "fake_consumer_arn", "test-shard-0", :latest, [] -> {:ok, :conn}
+      end)
 
-        logs =
-          capture_log(fn ->
-            # calls init() in Producer which allows for State overrides
-            {:ok, _pid} = GenStage.start_link(FakeProducer, state: state_overrides)
+      state_overrides = %{
+        ex_aws: FakeAwsSuccess,
+        monitor_pid: self()
+      }
 
-            # allow above GenStage process to begin and process :initial_connection message
-            Process.sleep(50)
+      logs =
+        capture_log(fn ->
+          # calls init() in Producer which allows for State overrides
+          {:ok, _pid} = GenStage.start_link(FakeProducer, state: state_overrides)
 
-            # confirm we made it through to subscribing to the shard
-            assert called(
-                     BroadwayKinesis.SubscribeToShard.subscribe(
-                       "fake_consumer_arn",
-                       "test-shard-0",
-                       :latest,
-                       []
-                     )
-                   )
-          end)
+          # allow above GenStage process to begin and process :initial_connection message
+          Process.sleep(50)
 
-        assert logs =~ "Initial Kinesis connection success"
-      end
+          # confirm we made it through to subscribing to the shard
+          verify!()
+        end)
+
+      assert logs =~ "Initial Kinesis connection success"
     end
 
     test "ExAws.request!() failure results in retry" do
@@ -101,26 +97,27 @@ defmodule BroadwayKinesis.ProducerTest do
           restart: :temporary
         )
 
-      with_mock BroadwayKinesis.SubscribeToShard,
-        subscribe: fn _arn, _shard, _pos, _opts -> {:ok, :conn} end do
-        state_overrides = %{
-          ex_aws: FakeAwsSuccess,
-          monitor_pid: self(),
-          liveness_check_interval: 10,
-          liveness_timeout: 10
-        }
+      stub(BroadwayKinesis.SubscribeToShard, :subscribe, fn _arn, _shard, _pos, _opts ->
+        {:ok, :conn}
+      end)
 
-        logs =
-          capture_log(fn ->
-            {:ok, _pid} = GenStage.start_link(FakeProducer, state: state_overrides)
+      state_overrides = %{
+        ex_aws: FakeAwsSuccess,
+        monitor_pid: self(),
+        liveness_check_interval: 10,
+        liveness_timeout: 10
+      }
 
-            # the liveness check fires ~10ms after connecting, finds no events have
-            # arrived since, and forces a reconnection via retry_conn/4
-            assert_receive {:liveness_timeout, :liveness_timeout_exceeded}, 1000
-          end)
+      logs =
+        capture_log(fn ->
+          {:ok, _pid} = GenStage.start_link(FakeProducer, state: state_overrides)
 
-        assert logs =~ "event=liveness_timeout"
-      end
+          # the liveness check fires ~10ms after connecting, finds no events have
+          # arrived since, and forces a reconnection via retry_conn/4
+          assert_receive {:liveness_timeout, :liveness_timeout_exceeded}, 1000
+        end)
+
+      assert logs =~ "event=liveness_timeout"
     end
 
     test "reschedules the check without reconnecting while the connection stays alive" do
@@ -131,23 +128,24 @@ defmodule BroadwayKinesis.ProducerTest do
           restart: :temporary
         )
 
-      with_mock BroadwayKinesis.SubscribeToShard,
-        subscribe: fn _arn, _shard, _pos, _opts -> {:ok, :conn} end do
-        state_overrides = %{
-          ex_aws: FakeAwsSuccess,
-          monitor_pid: self(),
-          liveness_check_interval: 10,
-          liveness_timeout: 1000
-        }
+      stub(BroadwayKinesis.SubscribeToShard, :subscribe, fn _arn, _shard, _pos, _opts ->
+        {:ok, :conn}
+      end)
 
-        capture_log(fn ->
-          {:ok, _pid} = GenStage.start_link(FakeProducer, state: state_overrides)
+      state_overrides = %{
+        ex_aws: FakeAwsSuccess,
+        monitor_pid: self(),
+        liveness_check_interval: 10,
+        liveness_timeout: 1000
+      }
 
-          # several checks fire well within the liveness_timeout, so no reconnect
-          # should be triggered
-          refute_receive {:liveness_timeout, _}, 100
-        end)
-      end
+      capture_log(fn ->
+        {:ok, _pid} = GenStage.start_link(FakeProducer, state: state_overrides)
+
+        # several checks fire well within the liveness_timeout, so no reconnect
+        # should be triggered
+        refute_receive {:liveness_timeout, _}, 100
+      end)
     end
 
     test "a freshly received event resets the clock, avoiding a false reconnect" do
@@ -158,41 +156,42 @@ defmodule BroadwayKinesis.ProducerTest do
           restart: :temporary
         )
 
-      with_mock BroadwayKinesis.SubscribeToShard,
-        subscribe: fn _arn, _shard, _pos, _opts -> {:ok, :conn} end do
-        state_overrides = %{
-          ex_aws: FakeAwsSuccess,
-          monitor_pid: self(),
-          liveness_check_interval: 40,
-          liveness_timeout: 70
-        }
+      stub(BroadwayKinesis.SubscribeToShard, :subscribe, fn _arn, _shard, _pos, _opts ->
+        {:ok, :conn}
+      end)
 
-        capture_log(fn ->
-          {:ok, pid} = GenStage.start_link(FakeProducer, state: state_overrides)
+      state_overrides = %{
+        ex_aws: FakeAwsSuccess,
+        monitor_pid: self(),
+        liveness_check_interval: 40,
+        liveness_timeout: 70
+      }
 
-          # Simulate a (possibly empty) event arriving partway through the first
-          # liveness_check_interval, which is what the main streaming handle_info
-          # clause would do by updating last_event_at. This is done directly via
-          # :sys.replace_state since the mocked conn (a bare atom) can't satisfy
-          # the is_message/2 guard needed to drive a real message through.
-          Process.sleep(25)
+      capture_log(fn ->
+        {:ok, pid} = GenStage.start_link(FakeProducer, state: state_overrides)
 
-          :sys.replace_state(pid, fn full_state ->
-            update_in(full_state.state.last_event_at, fn _ ->
-              System.monotonic_time(:millisecond)
-            end)
+        # Simulate a (possibly empty) event arriving partway through the first
+        # liveness_check_interval, which is what the main streaming handle_info
+        # clause would do by updating last_event_at. This is done directly via
+        # :sys.replace_state since the mocked conn (a bare atom) can't satisfy
+        # the is_message/2 guard needed to drive a real message through.
+        Process.sleep(25)
+
+        :sys.replace_state(pid, fn full_state ->
+          update_in(full_state.state.last_event_at, fn _ ->
+            System.monotonic_time(:millisecond)
           end)
-
-          # By the second check (~80ms after the original connection), elapsed
-          # time since the *original* connection would exceed liveness_timeout
-          # (70ms), which would have forced a reconnect. Because last_event_at
-          # was refreshed at ~25ms, the connection is correctly treated as alive
-          # through this check (elapsed ~55ms < 70ms).
-          refute_receive {:liveness_timeout, _}, 70
-
-          assert %{state: %{conn_state: :established}} = :sys.get_state(pid)
         end)
-      end
+
+        # By the second check (~80ms after the original connection), elapsed
+        # time since the *original* connection would exceed liveness_timeout
+        # (70ms), which would have forced a reconnect. Because last_event_at
+        # was refreshed at ~25ms, the connection is correctly treated as alive
+        # through this check (elapsed ~55ms < 70ms).
+        refute_receive {:liveness_timeout, _}, 70
+
+        assert %{state: %{conn_state: :established}} = :sys.get_state(pid)
+      end)
     end
 
     test "ignores a stale liveness check while a reconnection is already pending" do
@@ -230,15 +229,16 @@ defmodule BroadwayKinesis.ProducerTest do
           restart: :temporary
         )
 
-      with_mock BroadwayKinesis.SubscribeToShard,
-        subscribe: fn _arn, _shard, _pos, _opts -> {:ok, :conn} end do
-        {:ok, pid} =
-          GenStage.start_link(FakeProducerWithInitialStateFn,
-            state: %{ex_aws: FakeAwsSuccess, monitor_pid: self()}
-          )
+      stub(BroadwayKinesis.SubscribeToShard, :subscribe, fn _arn, _shard, _pos, _opts ->
+        {:ok, :conn}
+      end)
 
-        assert %{state: %{subscribe_opts: [foo: :bar]}} = :sys.get_state(pid)
-      end
+      {:ok, pid} =
+        GenStage.start_link(FakeProducerWithInitialStateFn,
+          state: %{ex_aws: FakeAwsSuccess, monitor_pid: self()}
+        )
+
+      assert %{state: %{subscribe_opts: [foo: :bar]}} = :sys.get_state(pid)
     end
   end
 end
