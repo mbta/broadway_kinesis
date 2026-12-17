@@ -29,8 +29,8 @@ defmodule BroadwayKinesis.MixProject do
       {:ex_aws, "~> 2.8.2"},
       {:ex_aws_kinesis, "~> 2.0"},
       {:jason, "~> 1.4"},
+      {:mimic, "~> 2.5", only: :test},
       {:mint, "~> 1.0"},
-      {:mock, "~> 0.3.9", only: :test},
       {:sweet_xml, "~> 0.6"}
     ]
   end
