@@ -1,6 +1,5 @@
 defmodule BroadwayKinesis.ProducerRegistry do
   use GenServer
-  require Logger
 
   @enforce_keys [:registry, :ready_override]
 
