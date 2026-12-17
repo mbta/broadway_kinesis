@@ -1,7 +1,6 @@
 defmodule BroadwayKinesis.ProducerRegistryTest do
   use ExUnit.Case, async: true
   alias BroadwayKinesis.ProducerRegistry
-  require Logger
 
   setup do
     {:ok, pid} =

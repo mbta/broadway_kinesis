@@ -319,7 +319,7 @@ defmodule BroadwayKinesis.SubscribeToShard do
          data,
          %{state: %{buffer: buffer, msg_bytes_left: msg_bytes_left} = state} = acc
        ) do
-    <<event_tail::binary-size(msg_bytes_left), rest::binary>> = data
+    <<event_tail::binary-size(^msg_bytes_left), rest::binary>> = data
     event_data = IO.iodata_to_binary([buffer, event_tail])
     {:ok, headers, json} = EventStream.decode!(event_data)
     @content_type = :proplists.get_value(":content-type", headers)

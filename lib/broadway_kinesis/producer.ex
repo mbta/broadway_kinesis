@@ -1,5 +1,4 @@
 defmodule BroadwayKinesis.Producer do
-  require BroadwayKinesis.SubscribeToShard
   require ExAws
   use BroadwayKinesis.Logger
   alias BroadwayKinesis.ProducerRegistry
